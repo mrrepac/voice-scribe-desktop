@@ -34,7 +34,6 @@ interface Session {
   recorder: Recorder;
   target: string | null;
   enter: boolean;
-  stopRequested: boolean;
   /** Raw 16 kHz microphone blocks; recognized directly, without the Opus round trip. */
   pcm: Float32Array[];
   tapUnavailable: boolean;
@@ -347,8 +346,8 @@ async function start(target: string | null): Promise<void> {
   if (!initialized || !canStart()) return;
   const token = ++generation;
   const active: Session = {
-    token, settings: { ...settings }, recorder: new Recorder(), target, enter: false,
-    stopRequested: false, pcm: [], tapUnavailable: false,
+    token, settings: { ...settings }, recorder: new Recorder(api.setRecordingDucking, error => fail(error, token)), target, enter: false,
+    pcm: [], tapUnavailable: false,
     voiced: false, voicedTicks: 0, lastVoice: performance.now(), noise: .002,
   };
   session = active;
@@ -365,7 +364,6 @@ async function start(target: string | null): Promise<void> {
     if (!valid(token)) { active.recorder.cancel(); return; }
     setPhase('recording');
     void refreshMicrophones();
-    if (active.stopRequested) { await finish(active.enter); return; }
     if (active.settings.sounds) playCue('start');
   } catch (error) { fail(error, token); }
 }
@@ -373,7 +371,7 @@ async function start(target: string | null): Promise<void> {
 async function finish(enter = false): Promise<void> {
   const active = session;
   if (!active || !valid(active.token)) return;
-  if (phase === 'starting') { active.stopRequested = true; active.enter ||= enter; return; }
+  if (phase === 'starting') { cancel('Готово', false); return; }
   if (phase === 'transcribing') { active.enter ||= enter; return; }
   if (phase !== 'recording') return;
   active.enter ||= enter;

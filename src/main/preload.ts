@@ -8,6 +8,7 @@ const api: ScribeAPI = {
   onUpdateState:handler=>{const fn=(_:unknown,value:import('../shared/updates').UpdateState)=>handler(value);ipcRenderer.on('updates:state',fn);return()=>ipcRenderer.removeListener('updates:state',fn);},
   getSettings:()=>ipcRenderer.invoke('settings:get'),
   saveSettings:s=>ipcRenderer.invoke('settings:save',s),
+  setRecordingDucking:active=>ipcRenderer.invoke('recording:ducking',active),
   deliver:(text,target,enter)=>ipcRenderer.invoke('deliver',text,target,enter),
   copy:text=>ipcRenderer.invoke('copy',text),
   saveText:(text,name)=>ipcRenderer.invoke('save-text',text,name),

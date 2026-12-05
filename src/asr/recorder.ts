@@ -27,6 +27,19 @@ export class Recorder {
   private startedAt = 0;
   private generation = 0;
   private stopping: Promise<RecordingResult | null> | null = null;
+  private ducking = false;
+
+  constructor(
+    private readonly setRecordingDucking: (active: boolean) => Promise<void>,
+    private readonly onInterrupted: (error: Error) => void,
+  ) {}
+
+  private async setDucking(active: boolean): Promise<void> {
+    if (this.ducking === active) return;
+    this.ducking = active;
+    try { await this.setRecordingDucking(active); }
+    catch (error) { console.warn("Voice Scribe: cannot change playback volume", error); }
+  }
 
   get durationSec(): number {
     return this.state === "idle" || this.state === "starting" ? 0 : Math.max(0, (performance.now() - this.startedAt) / 1000);
@@ -54,6 +67,13 @@ export class Recorder {
         throw abort();
       }
       this.stream = stream;
+      const interrupted = () => {
+        if (!stale() && (this.state === "starting" || this.state === "recording"))
+          this.onInterrupted(new Error("Запись с микрофона прервалась. Проверьте подключение и попробуйте ещё раз."));
+      };
+      for (const track of stream.getAudioTracks()) track.addEventListener("ended", interrupted, { once: true });
+      await this.setDucking(true);
+      if (stale()) throw abort();
       this.chunks = [];
       const chunks = this.chunks;
       const mime = pickMime();
@@ -61,6 +81,7 @@ export class Recorder {
       this.recorder = recorder;
       this.mime = recorder.mimeType || mime || "audio/webm";
       recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+      recorder.onerror = interrupted;
       await this.setupAudio(stream, tap, generation);
       if (stale()) throw abort();
       this.startedAt = performance.now();
@@ -84,6 +105,9 @@ export class Recorder {
     const chunks = this.chunks;
     const mime = this.mime;
     this.state = "stopping";
+    // Silence incoming samples before raising playback. The buffered tail can still flush.
+    for (const track of this.stream?.getAudioTracks() ?? []) track.enabled = false;
+    void this.setDucking(false);
     const run = async (): Promise<RecordingResult | null> => {
       await this.flushTap();
       await new Promise<void>(resolve => {
@@ -118,6 +142,7 @@ export class Recorder {
       try { recorder.stop(); } catch { /* tracks are still released below */ }
     }
     this.release();
+    void this.setDucking(false);
     this.state = "idle";
     this.recorder = null;
     this.chunks = [];

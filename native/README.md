@@ -18,6 +18,12 @@ the desktop. `--self-test` runs shortcut routing tests with a fake clock and no
 Windows input. `tests/native-smoke.ps1` additionally checks JSON IPC and safe
 rejection of a nonexistent window; it does not send keys or change the clipboard.
 
+The Windows helper accepts `duckAudio` with the Electron main process's
+`ownerPid` and `restoreAudio`. A worker controls render sessions through Core
+Audio and restores their levels when its input pipe closes. To verify this on a
+Windows machine with audio output, run `powershell -File tests/native-ducking.ps1`.
+This test briefly attenuates other playing apps.
+
 ## JSON lines protocol, version 1
 
 All messages are UTF-8 JSON, one object per line. Requests use an `id` which is

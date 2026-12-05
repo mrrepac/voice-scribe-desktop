@@ -43,6 +43,15 @@ let lastStatus:Status={phase:'idle',message:'Готов к диктовке'};
 let hotkey:Hotkey='ctrl-space';
 let overlayShown=false;
 const bridge=new NativeBridge();
+let recordingDucking=false;
+async function setRecordingDucking(active:boolean):Promise<void> {
+  if(process.platform!=='win32')return;
+  recordingDucking=active;
+  if(bridge.ready)await bridge.request(active?'duckAudio':'restoreAudio',active?{ownerPid:process.pid}:{});
+}
+function clearRecordingDucking():void {
+  if(recordingDucking)void setRecordingDucking(false).catch(error=>console.error('Audio restore failed',error));
+}
 // The shortcut helper: VoiceScribe.Native.exe on Windows, VoiceScribeHelper (Swift) on macOS.
 const helperName=MAC?'VoiceScribeHelper':'VoiceScribe.Native.exe';
 const nativeRecovery=new NativeRecovery(bridge,app.isPackaged?path.join(process.resourcesPath,'native',helperName):path.join(root,'native/bin',helperName),state=>{
@@ -157,6 +166,10 @@ async function appResponse(request:Request):Promise<Response> {
   return net.fetch(pathToFileURL(file).href);
 }
 function setupIpc():void {
+  handle('recording:ducking',active=>{
+    if(typeof active!=='boolean')throw new Error('Expected a recording state');
+    return setRecordingDucking(active);
+  });
   handle('updates:state',()=>updates.state);
   handle('updates:check',()=>updates.check());
   handle('updates:download',()=>updates.download());
@@ -243,6 +256,8 @@ async function createWindows():Promise<void> {
   win.on('close',event=>{if(!quitting){event.preventDefault();win.hide();}});
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   win.webContents.on('will-navigate',(event,url)=>{if(!trusted(url))event.preventDefault();});
+  win.webContents.on('did-navigate',clearRecordingDucking);
+  win.webContents.on('render-process-gone',clearRecordingDucking);
   win.webContents.on('render-process-gone',(_event,details)=>{console.error('Renderer stopped',details);gigaam.cancel();deliveryGeneration++;if(bridge.ready){void bridge.request('cancel-insert').catch(()=>{});void bridge.request('set-active',{active:false}).catch(()=>{});}overlay?.hide();if(!quitting)dialog.showErrorBox(NAME,'Процесс распознавания остановился. Перезапустите приложение.');});
   overlay=new BrowserWindow({width:430,height:90,show:false,transparent:true,frame:false,focusable:false,skipTaskbar:true,resizable:false,alwaysOnTop:true,webPreferences:{preload:path.join(root,'dist/overlay-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}});
   overlay.setIgnoreMouseEvents(true);
@@ -280,6 +295,7 @@ else {
     });
     // A restarted helper starts with the default shortcut; reapply the saved one.
     bridge.on('ready',()=>{applyHotkey(hotkey);syncEnterFinish(true);void bridge.request('set-active',{active:dictating()}).catch(()=>{});});
+    bridge.on('ready',()=>{if(recordingDucking)void setRecordingDucking(true).catch(error=>console.error('Audio ducking failed',error));});
     const initial=await storage.settings().catch(()=>null);
     hotkey=initial?.hotkey ?? hotkey;
     nativeRecovery.restart();

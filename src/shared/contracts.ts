@@ -32,6 +32,7 @@ export interface ScribeAPI {
   onUpdateState(handler: (state: import('./updates').UpdateState) => void): () => void;
   getSettings(): Promise<Settings>;
   saveSettings(settings: Settings): Promise<Settings>;
+  setRecordingDucking(active: boolean): Promise<void>;
   deliver(text: string, target: string | null, enter: boolean): Promise<Delivery>;
   copy(text: string): Promise<void>;
   /** Asks where to save the text as UTF-8; the chosen file name, or null when cancelled. */

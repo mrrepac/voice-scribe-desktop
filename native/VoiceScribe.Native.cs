@@ -233,6 +233,7 @@ namespace VoiceScribe.Native
         private static UIntPtr timer;
         private static volatile bool closing;
         private static PendingInsert pending;
+        private static readonly PlaybackWorker playback = new PlaybackWorker();
 
         private sealed class PendingInsert
         {
@@ -248,6 +249,7 @@ namespace VoiceScribe.Native
         {
             Console.InputEncoding = new UTF8Encoding(false);
             Console.OutputEncoding = new UTF8Encoding(false);
+            if (args.Length == 1 && args[0] == "--playback-worker") return PlaybackWorker.Run();
             if (args.Length == 1 && args[0] == "--diagnostics")
             {
                 Emit(Diagnostics());
@@ -318,6 +320,7 @@ namespace VoiceScribe.Native
                 closing = true;
                 KillTimer(IntPtr.Zero, timer);
                 UnhookWindowsHookEx(hook);
+                playback.Dispose();
                 outputSignal.Set();
                 outputThread.Join(500);
             }
@@ -361,6 +364,12 @@ namespace VoiceScribe.Native
             string action = Value(command, "command") as string;
             switch (action)
             {
+                case "duckAudio":
+                case "restoreAudio":
+                    try { playback.Send(command, Emit); }
+                    catch (IOException) { Reply(id, false, "playback-audio-unavailable"); }
+                    catch (System.ComponentModel.Win32Exception) { Reply(id, false, "playback-audio-unavailable"); }
+                    break;
                 case "set-active":
                     if (!(Value(command, "active") is bool)) { Reply(id, false, "active-must-be-boolean"); return; }
                     router.Active = (bool)command["active"];

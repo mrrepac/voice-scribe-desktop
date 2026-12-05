@@ -13,8 +13,9 @@ $outputDirectory = Join-Path $nativeRoot 'bin'
 New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
 $helperPath = Join-Path $outputDirectory 'VoiceScribe.Native.exe'
 $sourcePath = Join-Path $nativeRoot 'VoiceScribe.Native.cs'
+$playbackSource = Join-Path $nativeRoot 'PlaybackDucking.cs'
 $serializerAssembly = Join-Path $frameworkRoot 'System.Web.Extensions.dll'
-& $compiler /nologo /target:exe /platform:anycpu /optimize+ /warn:4 "/reference:$serializerAssembly" "/out:$helperPath" $sourcePath
+& $compiler /nologo /target:exe /platform:anycpu /optimize+ /warn:4 "/reference:$serializerAssembly" "/out:$helperPath" $sourcePath $playbackSource
 if ($LASTEXITCODE -ne 0) { throw "Native helper compilation failed ($LASTEXITCODE)." }
 Write-Output "Built $helperPath"
 if ($Test) {
