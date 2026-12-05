@@ -1,4 +1,4 @@
-// GigaAM v3 (Sber, MIT) via sherpa-onnx in a separate Node process. The model
+// GigaAM (Sber, MIT) via sherpa-onnx in a separate Node process. The model
 // stays loaded between requests; the service kills the process to cancel.
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, rename, rm, stat } from 'node:fs/promises';

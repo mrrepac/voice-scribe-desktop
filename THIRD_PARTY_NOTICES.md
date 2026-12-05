@@ -24,10 +24,10 @@ Recognition uses sherpa-onnx-node 1.13.8 (Next-gen Kaldi team, Apache-2.0;
 licenses/sherpa-onnx-LICENSE.txt), with its native ONNX Runtime (MIT;
 licenses/onnxruntime-LICENSE.txt). Source: https://github.com/k2-fsa/sherpa-onnx.
 
-The GigaAM v3 recognizer for Russian (GigaChat Team, Sber; MIT;
-licenses/gigaam-LICENSE.txt) also runs on sherpa-onnx-node. Its ONNX conversion
+The GigaAM v4 recognizer for Russian and English (Copyright (c) 2026 Giga, MIT,
+licenses/gigaam-LICENSE.txt) runs on sherpa-onnx-node. Its RNN-T ONNX conversion
 with punctuation, from csukuangfj's Hugging Face repository
-sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16, is included in
-the installer under resources/models/gigaam-v3-punct. The build fetches it with
+sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28, is included in
+the installer under resources/models/gigaam-v4-punct. The build fetches it with
 scripts/fetch-model.mjs; the revision and SHA-256 digests are pinned in
 src/shared/gigaam-model.json. A source checkout downloads the same files on first use. Source: https://github.com/salute-developers/GigaAM.

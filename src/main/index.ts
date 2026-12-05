@@ -6,7 +6,7 @@ import { Storage } from './storage';
 import { GigaamService } from './gigaam';
 import { NativeBridge } from './native';
 import type { Command, Status } from '../shared/contracts';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { autoUpdater } from 'electron-updater';
 import { UpdateService } from './updates';
@@ -60,10 +60,10 @@ const nativeRecovery=new NativeRecovery(bridge,app.isPackaged?path.join(process.
 const storage=new Storage(app.getPath('userData'), message => {
   void dialog.showMessageBox({type:'warning',title:`Восстановление данных ${NAME}`,message});
 });
-// Installed builds carry GigaAM in resources; a source checkout downloads it on first use.
+// Prefer the model shipped in resources or fetched into the source checkout.
 const downloadedModel=path.join(app.getPath('userData'),'models',MODEL.directory);
-const bundledModel=path.join(process.resourcesPath,'models',MODEL.directory);
-const modelBundled=app.isPackaged && MODEL.files.every(file=>existsSync(path.join(bundledModel,file.name)));
+const bundledModel=path.join(app.isPackaged ? process.resourcesPath : root,'models',MODEL.directory);
+const modelBundled=MODEL.files.every(file=>statSync(path.join(bundledModel,file.name),{throwIfNoEntry:false})?.size===file.size);
 const gigaam=new GigaamService(path.join(root,'dist/gigaam-worker.cjs'),modelBundled?bundledModel:downloadedModel);
 const trusted=(url:string)=>{try { const u=new URL(url); return u.protocol==='scribe:' && u.host==='app'; } catch { return false; }};
 const send=(command:Command)=>{if(win && !win.isDestroyed())win.webContents.send('command',command);};
@@ -279,7 +279,7 @@ else {
   app.on('window-all-closed',()=>{});
   void app.whenReady().then(async()=>{
     // Settings must be imported before they are first read below.
-    if(!MAC && modelBundled && !smoke)await migrateFromOlderApps(app.getPath('userData'),app.getPath('appData'),storage).catch(error=>console.error('Migration failed',error));
+    if(!MAC && app.isPackaged && modelBundled && !smoke)await migrateFromOlderApps(app.getPath('userData'),app.getPath('appData'),storage).catch(error=>console.error('Migration failed',error));
     protocol.handle('scribe',appResponse);
     // macOS needs an application menu for Command+C/V/X/A/Z in the text field and Command+Q.
     if(MAC)Menu.setApplicationMenu(Menu.buildFromTemplate([{role:'appMenu'},{role:'editMenu'},{role:'windowMenu'}]));

@@ -1,8 +1,8 @@
 {
   "name": "voice-scribe-desktop",
   "productName": "Voice Scribe",
-  "version": "0.4.7",
-  "description": "Лёгкая локальная диктовка GigaAM v3 в любое приложение Windows",
+  "version": "0.4.8",
+  "description": "Локальная диктовка на русском и английском через GigaAM v4",
   "author": "mrrepac",
   "license": "MIT",
   "private": true,
@@ -56,8 +56,8 @@
         ]
       },
       {
-        "from": "models/gigaam-v3-punct",
-        "to": "models/gigaam-v3-punct",
+        "from": "models/gigaam-v4-punct",
+        "to": "models/gigaam-v4-punct",
         "filter": [
           "*.onnx",
           "tokens.txt"

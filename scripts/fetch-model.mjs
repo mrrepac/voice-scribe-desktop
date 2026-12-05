@@ -1,4 +1,4 @@
-// Puts the pinned GigaAM v3 files into models/ for electron-builder to bundle.
+// Puts the pinned GigaAM files into models/ for electron-builder to bundle.
 // Every file is checked against its SHA-256; a mismatch fails the build.
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
@@ -40,4 +40,4 @@ for (const file of model.files) {
     }
   }
 }
-console.log(`GigaAM v3 ready in ${directory}`);
+console.log(`GigaAM ready in ${directory}`);
