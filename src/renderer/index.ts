@@ -1,6 +1,7 @@
 import { Recorder } from '../asr/recorder';
 import { DEFAULT_SETTINGS, type Settings, type Phase, type Command } from '../shared/contracts';
 import { trimSilence } from '../shared/clean';
+import { formatTranscript } from '../shared/text-format';
 import { quietCut } from '../shared/quiet-cut';
 import { DictationGesture } from './gesture';
 import { deliveryMessage } from './delivery-message';
@@ -235,17 +236,31 @@ async function recognize(pcm: Float32Array, token: number): Promise<string> {
   return (await api.recognizeGigaam(audio, false)).text;
 }
 
-async function complete(text: string, token: number, target: string | null, enter: boolean): Promise<void> {
+function finishEmptyText(): void {
+  const message = 'После обработки в тексте не осталось слов.';
+  lastResult = '';
+  showResult('', message);
+  setPhase('idle', 'Текст пуст');
+  toast(message);
+}
+
+async function complete(raw: string, active: Session): Promise<void> {
+  const { token, target, enter } = active;
   if (!valid(token)) return;
-  const sounds = session?.settings.sounds ?? settings.sounds;
-  if (!text) {
+  if (!raw) {
     session = null;
     setPhase('idle', 'Речь не обнаружена');
     toast('Не удалось распознать речь. Попробуйте говорить ближе к микрофону.');
     return;
   }
-  lastResult = text;
   resultSource = '';
+  const text = formatTranscript(raw, active.settings);
+  if (!text) {
+    session = null;
+    finishEmptyText();
+    return;
+  }
+  lastResult = text;
   showResult(text, 'Вставляем текст…');
   let note: string;
   try {
@@ -260,7 +275,7 @@ async function complete(text: string, token: number, target: string | null, ente
   $('result-note').textContent = note;
   session = null;
   setPhase('idle', 'Готово');
-  if (sounds) playCue('done');
+  if (active.settings.sounds) playCue('done');
   toast(note);
 }
 
@@ -293,6 +308,7 @@ async function transcribeFile(file: File): Promise<void> {
   if (file.size > MAX_FILE_BYTES) { toast('Файл больше 2 ГБ. Сохраните из него только звук (например, в MP3) и откройте снова.', true); return; }
   navigate('dictation');
   const token = ++generation;
+  const fileSettings = { ...settings };
   session = null;
   fileName = file.name;
   resultSource = file.name;
@@ -325,7 +341,11 @@ async function transcribeFile(file: File): Promise<void> {
       const voiced = trimSilence(part);
       const text = voiced ? (await api.recognizeGigaam(voiced.slice(), false)).text.trim() : '';
       if (!valid(token)) return;
-      if (text) { texts.push(text); showResult(texts.join(' '), ''); resultText.scrollTop = resultText.scrollHeight; }
+      if (text) {
+        texts.push(text);
+        showResult(formatTranscript(texts.join(' '), fileSettings), '');
+        resultText.scrollTop = resultText.scrollHeight;
+      }
       filePercent = Math.floor(offset / pcm.length * 100);
     }
     const duration = formatTime(pcm.length / 16000);
@@ -334,10 +354,11 @@ async function transcribeFile(file: File): Promise<void> {
       toast(`В файле «${fileName}» не найдено речи.`);
       return;
     }
-    lastResult = texts.join(' ');
+    if (!resultText.value) { finishEmptyText(); return; }
+    lastResult = resultText.value;
     $('result-note').textContent = `Файл «${fileName}» · ${duration}. Текст можно отредактировать и скопировать.`;
     setPhase('idle', 'Готово');
-    if (settings.sounds) playCue('done');
+    if (fileSettings.sounds) playCue('done');
     toast('Файл расшифрован.');
   } catch (error) { fail(error, token); }
 }
@@ -388,7 +409,7 @@ async function finish(enter = false): Promise<void> {
       if (!valid(token)) return;
     }
     const text = audio ? (await recognize(audio, token)).trim() : '';
-    await complete(text, token, active.target, active.enter);
+    await complete(text, active);
   } catch (error) { fail(error, token); }
 }
 

@@ -51,3 +51,19 @@ test('settings survive a restart',async()=>{
     assert.equal(next.sounds,false);assert.equal(next.microphone,'usb-mic');assert.equal(next.hotkey,'insert');
   } finally {await rm(base,{recursive:true,force:true});}
 });
+
+test('text preferences default to off for older settings and persist independently', async () => {
+  const base = await mkdtemp(path.resolve('.test-build/text-preferences-'));
+  try {
+    await writeFile(path.join(base, 'settings.json'), JSON.stringify({ sounds: false }));
+    const store = new Storage(base);
+    const original = await store.settings();
+    for (const key of ['removeProfanity', 'lowercaseStart', 'omitFinalPeriod'] as const) {
+      assert.equal(original[key], false);
+      assert.equal(validateSettings({ [key]: 'true' })[key], false);
+      const expected = { ...original, [key]: true };
+      await store.saveSettings(expected);
+      assert.deepEqual(await new Storage(base).settings(), expected);
+    }
+  } finally { await rm(base, { recursive: true, force: true }); }
+});

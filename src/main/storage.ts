@@ -8,7 +8,9 @@ export function validateSettings(raw: unknown): Settings {
   const v = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
   const s = {...DEFAULT_SETTINGS};
   if (typeof v.microphone === 'string') s.microphone = v.microphone.slice(0, 300);
-  for (const k of ['sounds','startAtLogin'] as const) if (typeof v[k] === 'boolean') s[k] = v[k];
+  for (const k of ['sounds', 'startAtLogin', 'removeProfanity', 'lowercaseStart', 'omitFinalPeriod'] as const) {
+    if (typeof v[k] === 'boolean') s[k] = v[k];
+  }
   if (typeof v.silenceSeconds === 'number' && Number.isFinite(v.silenceSeconds)) s.silenceSeconds = v.silenceSeconds === 0 ? 0 : Math.min(8, Math.max(2,v.silenceSeconds));
   if (isHotkey(v.hotkey)) s.hotkey = v.hotkey;
   return s;

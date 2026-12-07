@@ -1,7 +1,7 @@
 {
   "name": "voice-scribe-desktop",
   "productName": "Voice Scribe",
-  "version": "0.4.8",
+  "version": "0.4.9",
   "description": "Локальная диктовка на русском и английском через GigaAM v4",
   "author": "mrrepac",
   "license": "MIT",

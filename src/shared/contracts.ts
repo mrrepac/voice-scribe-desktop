@@ -2,9 +2,11 @@ import { DEFAULT_HOTKEY, type Hotkey } from './hotkeys';
 export interface Settings {
   microphone: string; silenceSeconds: number; sounds: boolean;
   startAtLogin: boolean; hotkey: Hotkey;
+  removeProfanity: boolean; lowercaseStart: boolean; omitFinalPeriod: boolean;
 }
 export const DEFAULT_SETTINGS: Settings = {
   microphone: '', silenceSeconds: 0, sounds: true, startAtLogin: false, hotkey: DEFAULT_HOTKEY,
+  removeProfanity: false, lowercaseStart: false, omitFinalPeriod: false,
 };
 /** 'file': an audio or video file is transcribed in the window; no dictation keys are involved. */
 export type Phase = 'idle' | 'starting' | 'recording' | 'transcribing' | 'preparing' | 'file' | 'error';
