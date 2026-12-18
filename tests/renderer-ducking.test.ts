@@ -18,7 +18,18 @@ function microphone(t: TestContext) {
   return track;
 }
 
-test('cancelling while ducking is pending restores once and prevents a late start', async t => {
+class ImmediateRecorder {
+  static isTypeSupported() { return true; }
+  state = 'inactive';
+  onstop = () => {};
+  ondataavailable = (_event: {data: Blob}) => {};
+  start() { this.state = 'recording'; this.ondataavailable({data: new Blob(['first words'])}); }
+  stop() { this.state = 'inactive'; this.onstop(); }
+}
+
+test('recording starts before ducking acknowledgement and cancellation restores once', async t => {
+  install(t, globalThis, 'MediaRecorder', ImmediateRecorder);
+  t.mock.method(console, 'warn', () => {});
   microphone(t);
   const levels: boolean[] = [];
   let acknowledge!: () => void;
@@ -27,18 +38,19 @@ test('cancelling while ducking is pending restores once and prevents a late star
     levels.push(active);
     return active ? pending : Promise.resolve();
   }, assert.fail);
-  const start = recorder.start();
-  await Promise.resolve();
+  await recorder.start();
+  assert.equal(recorder.state, 'recording');
   assert.deepEqual(levels, [true]);
   recorder.cancel();
   assert.deepEqual(levels, [true, false]);
   acknowledge();
-  await assert.rejects(start, { name: 'AbortError' });
+  await pending;
   assert.equal(recorder.state, 'idle');
   assert.deepEqual(levels, [true, false]);
 });
 
 test('a microphone start failure restores playback', async t => {
+  t.mock.method(console, 'warn', () => {});
   microphone(t);
   class UnavailableRecorder {
     static isTypeSupported() { return true; }
@@ -78,4 +90,45 @@ test('stop closes input and requests normal playback before recorder finalizatio
   assert.equal(await stopped, null);
   recorder.cancel();
   assert.deepEqual(levels, [true, false]);
+});
+
+test('slow worklet preserves the complete recording and never connects late', async t => {
+  microphone(t);
+  install(t, globalThis, 'MediaRecorder', ImmediateRecorder);
+  let ready!: () => void;
+  const pending = new Promise<void>(resolve => { ready = resolve; });
+  let taps = 0;
+  install(t, globalThis, 'AudioWorkletNode', class { constructor() { taps++; } });
+  install(t, globalThis, 'AudioContext', class {
+    state = 'running';
+    sampleRate = 16000;
+    audioWorklet = { addModule: () => pending };
+    createMediaStreamSource() { return { connect() {} }; }
+    createAnalyser() { return { disconnect() {} }; }
+    close() { this.state = 'closed'; }
+  });
+  let fallback = false;
+  const recorder = new Recorder(async () => {}, assert.fail);
+  await recorder.start(undefined, {
+    moduleUrl: async () => 'tap.js', onPcm: () => assert.fail(), onUnavailable: () => { fallback = true; },
+  });
+  assert.equal(fallback, true);
+  ready();
+  await pending;
+  assert.equal(taps, 0);
+  assert.equal(await (await recorder.stop())?.blob.text(), 'first words');
+});
+
+test('cancellation during microphone opening releases the late stream', async t => {
+  let open!: (stream: object) => void;
+  const pending = new Promise<object>(resolve => { open = resolve; });
+  install(t, navigator, 'mediaDevices', { getUserMedia: () => pending });
+  t.mock.method(console, 'warn', () => {});
+  const recorder = new Recorder(async () => assert.fail(), assert.fail);
+  const start = recorder.start();
+  recorder.cancel();
+  let stopped = false;
+  open({getTracks: () => [{stop() { stopped = true; }}]});
+  await assert.rejects(start, {name: 'AbortError'});
+  assert.equal(stopped, true);
 });

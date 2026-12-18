@@ -375,8 +375,6 @@ async function start(target: string | null): Promise<void> {
   lastSeconds = 0;
   $('timer').textContent = '00:00';
   setPhase('starting');
-  // Load the model while the user speaks. Errors resurface from recognition.
-  void loadModel(token).catch(() => {});
   try {
     await active.recorder.start(active.settings.microphone || undefined, {
       onPcm: pcm => { if (valid(token)) active.pcm.push(pcm); },
@@ -384,6 +382,8 @@ async function start(target: string | null): Promise<void> {
     });
     if (!valid(token)) { active.recorder.cancel(); return; }
     setPhase('recording');
+    // Give microphone startup priority over the first model load.
+    void loadModel(token).catch(() => {});
     void refreshMicrophones();
     if (active.settings.sounds) playCue('start');
   } catch (error) { fail(error, token); }

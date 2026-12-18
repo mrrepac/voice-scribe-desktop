@@ -55,7 +55,9 @@ export class Recorder {
     let stream: MediaStream;
     try {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: deviceId ? { ...base, deviceId: { exact: deviceId } } : base });
+        const opening = navigator.mediaDevices.getUserMedia({ audio: deviceId ? { ...base, deviceId: { exact: deviceId } } : base });
+        void this.prepareAudio(tap, generation);
+        stream = await opening;
       } catch (error) {
         if (stale()) throw abort();
         // A removed selected microphone may fall back; denied permission does not.
@@ -72,7 +74,7 @@ export class Recorder {
           this.onInterrupted(new Error("Запись с микрофона прервалась. Проверьте подключение и попробуйте ещё раз."));
       };
       for (const track of stream.getAudioTracks()) track.addEventListener("ended", interrupted, { once: true });
-      await this.setDucking(true);
+      void this.setDucking(true);
       if (stale()) throw abort();
       this.chunks = [];
       const chunks = this.chunks;
@@ -82,11 +84,10 @@ export class Recorder {
       this.mime = recorder.mimeType || mime || "audio/webm";
       recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
       recorder.onerror = interrupted;
-      await this.setupAudio(stream, tap, generation);
-      if (stale()) throw abort();
       this.startedAt = performance.now();
       this.state = "recording";
       recorder.start(500);
+      this.connectAudio(stream, tap);
     } catch (error) {
       if (!stale()) this.cancel();
       throw error;
@@ -149,22 +150,18 @@ export class Recorder {
     this.stopping = null;
   }
 
-  private async setupAudio(stream: MediaStream, options: TapOptions | undefined, generation: number): Promise<void> {
+  private async prepareAudio(options: TapOptions | undefined, generation: number): Promise<void> {
     let context: AudioContext | null = null;
     try {
       context = new AudioContext(options ? { sampleRate: 16000 } : {});
       this.context = context;
       if (context.state === "suspended") await context.resume();
       if (generation !== this.generation) return;
-      const source = context.createMediaStreamSource(stream);
-      this.analyser = context.createAnalyser();
-      this.analyser.fftSize = 512;
-      source.connect(this.analyser);
-      if (!options) return;
+      if (!options || this.state !== "starting") return;
       if (context.sampleRate !== 16000) throw new Error("PCM_SAMPLE_RATE_UNSUPPORTED");
       const url = await options.moduleUrl?.() ?? new URL("./tap-worklet.js", window.location.href).href;
       await context.audioWorklet.addModule(url);
-      if (generation !== this.generation) return;
+      if (generation !== this.generation || this.state !== "starting") return;
       const tap = new AudioWorkletNode(context, "voice-scribe-tap", { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1 });
       tap.port.onmessage = ({ data }: MessageEvent<Float32Array | { flushed: boolean }>) => {
         if (generation !== this.generation) return;
@@ -172,16 +169,38 @@ export class Recorder {
           if (this.state === "recording" || this.state === "stopping") options.onPcm(data);
         } else if (data.flushed) this.flushDone?.();
       };
-      source.connect(tap);
       this.tap = tap;
     } catch (error) {
       if (generation === this.generation) {
         console.warn("Voice Scribe: PCM tap or level meter unavailable", error);
-        options?.onUnavailable?.();
       }
     } finally {
       if (generation !== this.generation && context && context.state !== "closed") void context.close();
     }
+  }
+
+  private connectAudio(stream: MediaStream, options?: TapOptions): void {
+    // A late PCM connection would hide the beginning of the MediaRecorder
+    // recording. Use the full encoded recording if the worklet lost the race.
+    try {
+      const context = this.context;
+      if (context) {
+        const source = context.createMediaStreamSource(stream);
+        this.analyser = context.createAnalyser();
+        this.analyser.fftSize = 512;
+        source.connect(this.analyser);
+        if (this.tap && context.state === "running") {
+          source.connect(this.tap);
+          return;
+        }
+      }
+    } catch (error) {
+      console.warn("Voice Scribe: cannot connect audio analysis", error);
+    }
+    this.tap?.port.close();
+    this.tap?.disconnect();
+    this.tap = null;
+    options?.onUnavailable?.();
   }
 
   private flushTap(): Promise<void> {
