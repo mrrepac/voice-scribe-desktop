@@ -9,6 +9,13 @@ there is no keyboard polling or regular-key logging. An output worker keeps pipe
 writes out of the hook callback. Launch it from Electron with `windowsHide: true`
 and piped stdin/stdout/stderr. Closing stdin removes the hook and exits.
 
+With bare Caps Lock and the Windows default input, `arm-caps` enables the
+physical key handler without opening a device. Only the hook starts WASAPI.
+The worker sends a capture ID, timing events and base64 PCM16 mono at 16 kHz
+through the local pipe. Never log packet contents. The renderer renews the
+lease every second. Cancellation skips the 250 ms finish delay. A missing
+heartbeat expires the lease after five seconds.
+
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File native/build.ps1 -Test
 ```

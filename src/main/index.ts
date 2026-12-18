@@ -43,6 +43,17 @@ let lastStatus:Status={phase:'idle',message:'Готов к диктовке'};
 let hotkey:Hotkey='ctrl-space';
 let overlayShown=false;
 const bridge=new NativeBridge();
+let defaultInput = false;
+let rendererReady = false;
+let currentCapture = '';
+function armCaps():void {
+  if (!MAC && bridge.ready) void bridge.request('arm-caps', {
+    enabled: rendererReady && defaultInput && hotkey==='key:20' && ['idle','error','preparing'].includes(lastStatus.phase),
+  }).catch(()=>{});
+}
+function abortCapture():void {
+  if(currentCapture && bridge.ready)void bridge.request('wasapi-cancel',{capture:currentCapture}).catch(()=>{});
+}
 let recordingDucking=false;
 async function setRecordingDucking(active:boolean):Promise<void> {
   if(process.platform!=='win32')return;
@@ -92,6 +103,8 @@ function ownWindowId():string { return MAC?String(process.pid):windowId(win); }
 function applyHotkey(value:Hotkey):void {
   hotkey=value;
   if(bridge.ready)void bridge.request('set-hotkey',{hotkey}).catch(error=>console.error('Hotkey change failed',error));
+  armCaps();
+  if(tray)refreshTray();
   if(lastStatus.phase==='idle')setTooltip(`${NAME} · ${hotkeyLabel(hotkey)}`);
   if(overlay && !overlay.isDestroyed())overlay.webContents.send('status',{...lastStatus,hotkey:hotkeyLabel(hotkey)});
 }
@@ -138,7 +151,7 @@ function makeTray():void {
 function refreshTray():void {
   tray?.setContextMenu(Menu.buildFromTemplate([
     {label:`Открыть ${NAME}`,click:show},
-    {label:['starting','recording'].includes(lastStatus.phase) ? 'Остановить диктовку' : 'Записать в буфер',enabled:!['transcribing','file'].includes(lastStatus.phase),click:()=>send({action:'toggle'})},
+    {label:['starting','recording'].includes(lastStatus.phase) ? 'Остановить диктовку' : 'Записать в буфер',enabled:!['transcribing','file'].includes(lastStatus.phase) && (MAC || hotkey!=='key:20' || ['starting','recording'].includes(lastStatus.phase)),click:()=>send({action:'toggle'})},
     {label:'Отменить',enabled:active(),click:()=>send({action:'cancel'})},
     {type:'separator'},
     {label:'Выход',click:()=>{quitting=true;app.quit();}},
@@ -166,6 +179,10 @@ async function appResponse(request:Request):Promise<Response> {
   return net.fetch(pathToFileURL(file).href);
 }
 function setupIpc():void {
+  handle('capture:control',async(action,capture)=>{
+    if(!['stop','cancel','pulse'].includes(action) || typeof capture!=='string' || !capture || capture!==currentCapture)return;
+    await bridge.request('wasapi-'+action,{capture});
+  });
   handle('recording:ducking',active=>{
     if(typeof active!=='boolean')throw new Error('Expected a recording state');
     return setRecordingDucking(active);
@@ -177,7 +194,8 @@ function setupIpc():void {
   handle('settings:get',()=>storage.settings());
   handle('settings:save',async value=>{
     const saved=await storage.saveSettings(value);
-    if(saved.hotkey!==hotkey)applyHotkey(saved.hotkey);
+    defaultInput=!saved.microphone;
+    if(saved.hotkey!==hotkey)applyHotkey(saved.hotkey); else armCaps();
     if(app.isPackaged && !smoke) setLoginItem(saved.startAtLogin);
     return saved;
   });
@@ -236,6 +254,9 @@ function setupIpc():void {
       if(bridge.ready)void bridge.request('cancel-insert').catch(()=>{});
     }
     lastStatus={phase:status.phase,message:String(status.message).slice(0,250),seconds:status.seconds,level:status.level,progress:status.progress,targeted:status.targeted===true};
+    const firstStatus=!rendererReady;
+    rendererReady=true;
+    if(changed || firstStatus)armCaps();
     if(changed){refreshTray();if(bridge.ready)void bridge.request('set-active',{active:dictating()}).catch(()=>{});}
     syncEnterFinish();
     setTooltip(lastStatus.phase==='idle'?`${NAME} · ${hotkeyLabel(hotkey)}`:`${NAME} · ${lastStatus.message}`);
@@ -257,7 +278,8 @@ async function createWindows():Promise<void> {
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   win.webContents.on('will-navigate',(event,url)=>{if(!trusted(url))event.preventDefault();});
   win.webContents.on('did-navigate',clearRecordingDucking);
-  win.webContents.on('render-process-gone',clearRecordingDucking);
+  win.webContents.on('did-start-loading',()=>{rendererReady=false;armCaps();abortCapture();});
+  win.webContents.on('render-process-gone',()=>{rendererReady=false;armCaps();abortCapture();clearRecordingDucking();});
   win.webContents.on('render-process-gone',(_event,details)=>{console.error('Renderer stopped',details);gigaam.cancel();deliveryGeneration++;if(bridge.ready){void bridge.request('cancel-insert').catch(()=>{});void bridge.request('set-active',{active:false}).catch(()=>{});}overlay?.hide();if(!quitting)dialog.showErrorBox(NAME,'Процесс распознавания остановился. Перезапустите приложение.');});
   overlay=new BrowserWindow({width:430,height:90,show:false,transparent:true,frame:false,focusable:false,skipTaskbar:true,resizable:false,alwaysOnTop:true,webPreferences:{preload:path.join(root,'dist/overlay-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}});
   overlay.setIgnoreMouseEvents(true);
@@ -288,7 +310,17 @@ else {
     // Smoke runs keep the renderer offline; GigaAM downloads in its own Node process.
     if(smoke)session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(_details,callback)=>callback({cancel:true}));
     bridge.on('captured',event=>finishCapture?.({key:event.key,ctrl:event.ctrl,alt:event.alt,shift:event.shift,win:event.win}));
+    bridge.on('failure',()=>{
+      if(currentCapture)send({action:'wasapi-end',capture:currentCapture,error:'disconnected',cancelled:false,elapsedMs:0});
+      currentCapture='';
+    });
     bridge.on('hotkey',event=>{
+      if(event.action==='dictation-down' && event.capture)currentCapture=event.capture;
+      if(event.action==='wasapi-ready')log.write('INFO','Caps Lock → WASAPI (ms): device=%d start=%d firstPacket=%d',event.openMs,event.startMs,event.firstMs);
+      if(event.action==='wasapi-end'){
+        if(event.capture===currentCapture){currentCapture='';armCaps();}
+        log.write(event.error?'WARN':'INFO','WASAPI closed after %d ms, %s',event.elapsedMs,event.error || (event.cancelled?'cancelled':'finished'));
+      }
       if(!win || win.isDestroyed())return;
       if(event.action==='dictation-down' && event.target===ownWindowId())event={...event,target:''};
       send(event as Command);
@@ -297,6 +329,7 @@ else {
     bridge.on('ready',()=>{applyHotkey(hotkey);syncEnterFinish(true);void bridge.request('set-active',{active:dictating()}).catch(()=>{});});
     bridge.on('ready',()=>{if(recordingDucking)void setRecordingDucking(true).catch(error=>console.error('Audio ducking failed',error));});
     const initial=await storage.settings().catch(()=>null);
+    defaultInput=!initial?.microphone;
     hotkey=initial?.hotkey ?? hotkey;
     nativeRecovery.restart();
     await createWindows(); makeTray();

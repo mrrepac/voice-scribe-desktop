@@ -16,7 +16,10 @@ export interface Status {
   targeted?: boolean;
 }
 export type Command =
-  | { action: 'dictation-down'; target: string }
+  | { action: 'dictation-down'; target: string; caps?: boolean; capture?: string }
+  | { action: 'wasapi-ready'; capture: string; openMs: number; startMs: number; firstMs: number }
+  | { action: 'wasapi-pcm'; capture: string; pcm: string }
+  | { action: 'wasapi-end'; capture: string; error?: string; cancelled: boolean; elapsedMs: number }
   | { action: 'dictation-up'; heldMs: number }
   | { action: 'dictation-abort' }
   | { action: 'toggle'; target?: string }
@@ -34,6 +37,7 @@ export interface ScribeAPI {
   onUpdateState(handler: (state: import('./updates').UpdateState) => void): () => void;
   getSettings(): Promise<Settings>;
   saveSettings(settings: Settings): Promise<Settings>;
+  captureControl(action: 'stop' | 'cancel' | 'pulse', capture: string): Promise<void>;
   setRecordingDucking(active: boolean): Promise<void>;
   deliver(text: string, target: string | null, enter: boolean): Promise<Delivery>;
   copy(text: string): Promise<void>;

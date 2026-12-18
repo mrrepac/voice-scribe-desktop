@@ -1,3 +1,4 @@
+import { WasapiRecorder, capsOnly } from '../asr/wasapi';
 import { Recorder } from '../asr/recorder';
 import { DEFAULT_SETTINGS, type Settings, type Phase, type Command } from '../shared/contracts';
 import { trimSilence } from '../shared/clean';
@@ -32,7 +33,8 @@ for (let i = 0; i < 43; i++) {
 interface Session {
   token: number;
   settings: Settings;
-  recorder: Recorder;
+  recorder: Recorder | WasapiRecorder;
+  finishing?: boolean;
   target: string | null;
   enter: boolean;
   /** Raw 16 kHz microphone blocks; recognized directly, without the Opus round trip. */
@@ -149,8 +151,9 @@ function setPhase(value: Phase, message?: string): void {
     error: message ?? 'Проверьте настройки и начните снова.',
   };
   $('record-description').textContent = descriptions[value];
-  recordButton.disabled = !initialized || value === 'transcribing' || value === 'file' || (value === 'preparing' && !warming);
-  const buttonLabel = ({ idle: 'Записать', starting: 'Стоп', recording: 'Стоп', transcribing: 'Распознаём…', preparing: warming ? 'Записать' : 'Подготовка…', file: 'Записать', error: 'Повторить' })[value];
+  const keyOnly = capsOnly(IS_MAC, settings.hotkey) && value !== 'starting' && value !== 'recording';
+  recordButton.disabled = keyOnly || !initialized || value === 'transcribing' || value === 'file' || (value === 'preparing' && !warming);
+  const buttonLabel = keyOnly && canStart() ? 'Caps Lock' : ({ idle: 'Записать', starting: 'Стоп', recording: 'Стоп', transcribing: 'Распознаём…', preparing: warming ? 'Записать' : 'Подготовка…', file: 'Записать', error: 'Повторить' })[value];
   $('record-button-label').textContent = buttonLabel;
   recordButton.setAttribute('aria-label', buttonLabel);
   $('record-icon').querySelector('use')?.setAttribute('href', value === 'recording' || value === 'starting' ? '#i-stop' : '#i-mic');
@@ -165,7 +168,7 @@ function setPhase(value: Phase, message?: string): void {
   renderUpdate();
   if (value !== 'recording') bars.forEach(bar => { bar.style.removeProperty('transform'); });
   syncTicker();
-  api.status({ phase, message: statusMessage, ...renderWork(), level: 0, targeted: session?.target != null });
+  if (initialized) api.status({ phase, message: statusMessage, ...renderWork(), level: 0, targeted: session?.target != null });
 }
 
 function friendlyError(error: unknown): string {
@@ -363,11 +366,22 @@ async function transcribeFile(file: File): Promise<void> {
   } catch (error) { fail(error, token); }
 }
 
-async function start(target: string | null): Promise<void> {
-  if (!initialized || !canStart()) return;
+async function start(target: string | null, key?: Extract<Command,{action:'dictation-down'}>): Promise<void> {
+  const locked = capsOnly(IS_MAC, settings.hotkey);
+  if (!initialized || !canStart() || (locked && !key?.caps) || (key?.capture && (!locked || settings.microphone))) {
+    if (key?.capture) void api.captureControl('cancel', key.capture).catch(() => {});
+    return;
+  }
+  if (locked && !settings.microphone && !key?.capture) {
+    toast('Микрофон ещё не готов. Нажмите Caps Lock снова.');
+    return;
+  }
   const token = ++generation;
   const active: Session = {
-    token, settings: { ...settings }, recorder: new Recorder(api.setRecordingDucking, error => fail(error, token)), target, enter: false,
+    token, settings: { ...settings }, target, enter: false,
+    recorder: key?.capture
+      ? new WasapiRecorder(key.capture, api, error => fail(error, token))
+      : new Recorder(api.setRecordingDucking, error => fail(error, token)),
     pcm: [], tapUnavailable: false,
     voiced: false, voicedTicks: 0, lastVoice: performance.now(), noise: .002,
   };
@@ -381,6 +395,7 @@ async function start(target: string | null): Promise<void> {
       onUnavailable: () => { active.tapUnavailable = true; },
     });
     if (!valid(token)) { active.recorder.cancel(); return; }
+    if (active.finishing) return;
     setPhase('recording');
     // Give microphone startup priority over the first model load.
     void loadModel(token).catch(() => {});
@@ -392,16 +407,23 @@ async function start(target: string | null): Promise<void> {
 async function finish(enter = false): Promise<void> {
   const active = session;
   if (!active || !valid(active.token)) return;
-  if (phase === 'starting') { cancel('Готово', false); return; }
-  if (phase === 'transcribing') { active.enter ||= enter; return; }
-  if (phase !== 'recording') return;
+  if (active.finishing || phase === 'transcribing') { active.enter ||= enter; return; }
+  if (phase === 'starting' && !(active.recorder instanceof WasapiRecorder)) { cancel('Готово', false); return; }
+  if (phase !== 'recording' && phase !== 'starting') return;
+  active.finishing = true;
   active.enter ||= enter;
   const { token } = active;
   lastSeconds = active.recorder.durationSec;
-  setPhase('transcribing');
   try {
+    const tail = capsOnly(IS_MAC, active.settings.hotkey);
+    if (tail) {
+      $('record-description').textContent = 'Завершаем запись…';
+      if (!(active.recorder instanceof WasapiRecorder)) await new Promise(resolve => setTimeout(resolve, 250));
+      if (!valid(token)) return;
+    } else setPhase('transcribing');
     const recording = await active.recorder.stop();
     if (!valid(token)) return;
+    if (tail) setPhase('transcribing');
     let audio: Float32Array | null = !active.tapUnavailable && active.pcm.length ? joinPcm(active.pcm) : null;
     if (!audio && recording) {
       // The PCM tap is unavailable: fall back to decoding the compressed recording.
@@ -444,11 +466,25 @@ async function prepare(): Promise<void> {
 async function handleCommand(command: Command): Promise<void> {
   if (!initialized) { pendingCommands.push(command); return; }
   switch (command.action) {
+    case 'wasapi-ready':
+    case 'wasapi-pcm':
+    case 'wasapi-end':
+      if (session?.recorder instanceof WasapiRecorder && session.recorder.id === command.capture) {
+        if (command.action === 'wasapi-ready') {
+          latency = `WASAPI · От Caps Lock до первого пакета — ${command.firstMs} мс. Устройство — ${command.openMs} мс, старт — ${command.startMs} мс. Хвост — 250 мс.`;
+          renderHotkeyLabels();
+        }
+        if (command.action === 'wasapi-end' && command.cancelled) cancel();
+        else session.recorder.accept(command);
+      }
+      break;
     case 'dictation-down': {
+      if (phase === 'file' && command.capture) void api.captureControl('cancel', command.capture).catch(() => {});
       if (phase === 'file') { toast('Сначала дождитесь расшифровки файла или отмените её.'); break; }
       const startable = canStart();
       const action = gesture.down(startable ? 'idle' : phase, startable ? generation + 1 : generation);
-      if (action === 'start') await start(command.target || null);
+      if (action === 'start') await start(command.target || null, command);
+      else if (command.capture) void api.captureControl('cancel', command.capture).catch(() => {});
       else if (action === 'stop') await finish();
       break;
     }
@@ -489,7 +525,11 @@ function navigate(view: string): void {
   window.scrollTo(0, 0);
 }
 
+let latency = '';
 function renderHotkeyLabels(): void {
+  $('capture-timing').textContent = !capsOnly(IS_MAC, settings.hotkey) ? '' : settings.microphone
+    ? 'Запуск только по Caps Lock. Для WASAPI выберите системный микрофон.'
+    : latency || 'WASAPI · Только Caps Lock. После остановки записывается ещё 250 мс.';
   for (const element of document.querySelectorAll<HTMLElement>('[data-hotkey]')) element.textContent = hotkeyLabel(settings.hotkey);
 }
 
@@ -557,7 +597,7 @@ function queueSettingsSave(): void {
   }
   settings = next;
   renderHotkeyLabels();
-  if (phase === 'idle') $('record-description').textContent = `${hotkeyLabel(settings.hotkey)} — запись в любом приложении`;
+  if (phase === 'idle' || phase === 'error') setPhase('idle');
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(flushSettingsSave, 300);
 }
@@ -758,7 +798,7 @@ async function boot(): Promise<void> {
     const info = loaded[1].value;
     $('version').textContent = `Voice Scribe ${info.version}`;
     modelBundled = info.modelBundled;
-    if (!info.nativeReady && !nativePermission) toast(`Глобальные клавиши пока недоступны. Диктовка кнопкой работает; текст можно вставить через ${IS_MAC ? '⌘V' : 'Ctrl + V'}.`, true);
+    if (!info.nativeReady && !nativePermission) toast(capsOnly(IS_MAC, settings.hotkey) ? 'Caps Lock пока недоступен. Перезапустите службу в настройках.' : `Глобальные клавиши пока недоступны. Диктовка кнопкой работает; текст можно вставить через ${IS_MAC ? '⌘V' : 'Ctrl + V'}.`, true);
   }
   await refreshMicrophones();
   applySettings();

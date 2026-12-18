@@ -15,7 +15,7 @@ $helperPath = Join-Path $outputDirectory 'VoiceScribe.Native.exe'
 $sourcePath = Join-Path $nativeRoot 'VoiceScribe.Native.cs'
 $playbackSource = Join-Path $nativeRoot 'PlaybackDucking.cs'
 $serializerAssembly = Join-Path $frameworkRoot 'System.Web.Extensions.dll'
-& $compiler /nologo /target:exe /platform:anycpu /optimize+ /warn:4 "/reference:$serializerAssembly" "/out:$helperPath" $sourcePath $playbackSource
+& $compiler /nologo /target:exe /platform:anycpu /optimize+ /warn:4 "/reference:$serializerAssembly" "/out:$helperPath" $sourcePath $playbackSource (Join-Path $nativeRoot "WasapiCapture.cs")
 if ($LASTEXITCODE -ne 0) { throw "Native helper compilation failed ($LASTEXITCODE)." }
 Write-Output "Built $helperPath"
 if ($Test) {

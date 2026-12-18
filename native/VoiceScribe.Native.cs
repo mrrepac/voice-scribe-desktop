@@ -320,6 +320,7 @@ namespace VoiceScribe.Native
                 closing = true;
                 KillTimer(IntPtr.Zero, timer);
                 UnhookWindowsHookEx(hook);
+                if (capture != null) capture.Cancel();
                 playback.Dispose();
                 outputSignal.Set();
                 outputThread.Join(500);
@@ -364,6 +365,21 @@ namespace VoiceScribe.Native
             string action = Value(command, "command") as string;
             switch (action)
             {
+                case "arm-caps":
+                    armCaps = router.Hotkey == "key:20" && true.Equals(Value(command, "enabled"));
+                    Reply(id, true, null);
+                    break;
+                case "wasapi-stop":
+                case "wasapi-cancel":
+                case "wasapi-pulse":
+                    if (capture != null && capture.Id == (Value(command,"capture") as string))
+                    {
+                        if (action == "wasapi-stop") capture.Finish();
+                        else if (action == "wasapi-cancel") capture.Cancel();
+                        else capture.Renew();
+                    }
+                    Reply(id,true,null);
+                    break;
                 case "duckAudio":
                 case "restoreAudio":
                     try { playback.Send(command, Emit); }
@@ -383,6 +399,7 @@ namespace VoiceScribe.Native
                 case "set-hotkey":
                     string hotkey = Value(command, "hotkey") as string;
                     if (!HotkeyRouter.IsHotkey(hotkey)) { Reply(id, false, "unknown-hotkey"); return; }
+                    armCaps = false;
                     router.Hotkey = hotkey;
                     Reply(id, true, null);
                     break;
@@ -546,10 +563,25 @@ namespace VoiceScribe.Native
             return InsertResult(operation, operation.PasteSent ? "inserted" : "clipboard-only", "cancelled", false);
         }
 
+        private static bool armCaps;
+        private static WasapiCapture capture;
         private static void EmitHotkey(Dictionary<string, object> value)
         {
-            if (value.ContainsKey("action") && (string)value["action"] == "cancel")
+            string action = Value(value, "action") as string;
+            WasapiCapture next = null;
+            if (action == "dictation-down" && router.Hotkey == "key:20")
             {
+                value["caps"] = true;
+                if (armCaps && !router.Active && (capture == null || capture.Done))
+                {
+                    capture = next = new WasapiCapture(Emit);
+                    value["capture"] = next.Id;
+                    armCaps = false;
+                }
+            }
+            if (action == "cancel")
+            {
+                if (capture != null) capture.Cancel();
                 // Cancel synchronously in the hook, before the parent receives Escape.
                 Dictionary<string, object> result = TakeCancelledInsert();
                 Emit(value);
@@ -557,6 +589,7 @@ namespace VoiceScribe.Native
                 return;
             }
             Emit(value);
+            if (next != null) next.Start();
         }
 
         private static bool Down(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
@@ -585,6 +618,9 @@ namespace VoiceScribe.Native
                     KBDLLHOOKSTRUCT data = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
                     bool ignored = (data.flags & LLKHF_INJECTED) != 0
                         && (data.dwExtraInfo == OwnInput || (data.flags & LLKHF_LOWER_IL_INJECTED) != 0);
+                    if (data.vkCode == 20 && router.Hotkey == "key:20" && (data.flags & LLKHF_INJECTED) != 0) ignored = true;
+                    if (!ignored && down && data.vkCode == HotkeyRouter.Escape && capture != null && !capture.Done)
+                        capture.Cancel();
                     if (router.Handle((int)data.vkCode, down, Down(0x11), Down(0x10), Down(0x12), Down(0x5b) || Down(0x5c),
                         ignored, WindowString(GetForegroundWindow()))) return new IntPtr(1);
                 }
@@ -665,6 +701,13 @@ namespace VoiceScribe.Native
             };
             try
             {
+                var capsTest = new HotkeyRouter(delegate { return now; }, events.Add);
+                capsTest.Hotkey = "key:20";
+                expect(!capsTest.Handle(20,true,false,false,false,false,true,"1") && events.Count==0, "injected Caps ignored");
+                expect(!capsTest.Handle(20,true,false,true,false,false,false,"1") && events.Count==0, "modified Caps ignored");
+                expect(capsTest.Handle(20,true,false,false,false,false,false,"1") && events.Count==1, "physical Caps starts once");
+                expect(capsTest.Handle(20,true,false,false,false,false,false,"1") && events.Count==1, "Caps autorepeat ignored");
+                events.Clear();
                 expect(InputLayoutValid(), "INPUT union must have native Win32 size");
                 expect(!test.Handle(0x41, true, false, false, false, false, false, "1"), "ordinary keys pass through");
                 expect(events.Count == 0, "ordinary keys emit nothing");
